@@ -1,0 +1,107 @@
+name: One-time review fixes
+
+on:
+  push:
+    branches:
+      - feature/finnexprience-professional-cms
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    if: github.actor == 'Tontsa128' || github.actor == 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/finnexprience-professional-cms
+          fetch-depth: 0
+      - name: Apply verified fixes
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          def replace(path, old, new):
+              p = Path(path)
+              s = p.read_text()
+              if old not in s:
+                  raise SystemExit(f'Expected text not found in {path}')
+              p.write_text(s.replace(old, new, 1))
+
+          replace('app/admin/page.tsx',
+            'const payload={...page,hero_image:page.hero_image||null,updated_at:new Date().toISOString()};',
+            'const payload={...page,slug,hero_image:page.hero_image||null,updated_at:new Date().toISOString()};')
+
+          replace('app/destinos/page.tsx',
+            'const { data } = supabase\n    ? await supabase.from("destinations").select("*").eq("published", true).order("sort_order")\n    : { data: null };\n\n  const allDestinations = (data as Destination[] | null) ?? fallbackDestinations;\n  const hasSalo = allDestinations.some((destination) => destination.slug === "salo");\n  const destinations = [...allDestinations.filter((destination) => !(hasSalo && ["mathildedal", "teijo"].includes(destination.slug)))].sort((a, b) => a.slug === "salo" ? -1 : b.slug === "salo" ? 1 : 0);',
+            'const { data } = supabase\n    ? await supabase.from("destinations").select("*").is("parent_id", null).eq("published", true).order("sort_order")\n    : { data: null };\n\n  const allDestinations = (data as Destination[] | null) ?? fallbackDestinations;\n  const destinations = [...allDestinations].sort((a, b) => a.slug === "salo" ? -1 : b.slug === "salo" ? 1 : 0);')
+
+          replace('app/salo/page.tsx',
+            'export const metadata = { title: "Salon seudun matkailu | Finnexprience", description: "Tutustu Salon seudun majoituksiin, ruokaan, luontoon, aktiviteetteihin ja tapahtumiin." };',
+            'export const metadata = { title: "Turismo en la región de Salo | Finnexprience", description: "Descubre alojamientos, gastronomía, naturaleza, actividades y eventos en la región de Salo." };')
+
+          p = Path('app/page.tsx')
+          s = p.read_text()
+          marker = 'const copy = {'
+          helper = '''function safeImageUrl(value: string | null | undefined, fallback: string) {\n  if (!value) return fallback;\n  if (value.startsWith("/")) return value;\n  try {\n    const url = new URL(value);\n    return url.protocol === "https:" ? url.toString() : fallback;\n  } catch {\n    return fallback;\n  }\n}\n\n'''
+          if 'function safeImageUrl(' not in s:
+              s = s.replace(marker, helper + marker, 1)
+          old = 'const image = destination.image_url || [\n                "https://images.unsplash.com/photo-1609114503421-387ba57652b2?auto=format&fit=crop&fm=jpg&q=80&w=1200",'
+          new = 'const image = safeImageUrl(destination.image_url, [\n                "https://images.unsplash.com/photo-1609114503421-387ba57652b2?auto=format&fit=crop&fm=jpg&q=80&w=1200",'
+          if old in s:
+              s = s.replace(old, new, 1)
+          p.write_text(s)
+
+          p = Path('components/CmsDestinationPage.tsx')
+          s = p.read_text()
+          old = '  const image = destination.image_url || "/images/hero-summer.svg";\n'
+          new = '''  const safeImageUrl = (value: string | null | undefined, fallback: string) => {\n    if (!value) return fallback;\n    if (value.startsWith("/")) return value;\n    try {\n      const url = new URL(value);\n      return url.protocol === "https:" ? url.toString() : fallback;\n    } catch {\n      return fallback;\n    }\n  };\n  const image = safeImageUrl(destination.image_url, "/images/hero-summer.svg");\n  const galleryImages = (destination.gallery_urls || []).map((url) => safeImageUrl(url, "/images/hero-summer.svg"));\n'''
+          if old not in s: raise SystemExit('destination image marker not found')
+          s = s.replace(old, new, 1)
+          s = s.replace('''            {(destination.gallery_urls || []).map((url, index) => <div key={url} className="relative h-40 overflow-hidden rounded-2xl bg-[#e9efe9] md:h-56">\n              <Image src={url} alt={title + " · " + (index + 1)} fill sizes="(max-width: 768px) 50vw, 33vw" className="object-cover" />\n''', '''            {galleryImages.map((url, index) => <div key={url + index} className="relative h-40 overflow-hidden rounded-2xl bg-[#e9efe9] md:h-56">\n              <Image src={url} alt={title + " · " + (index + 1)} fill sizes="(max-width: 768px) 50vw, 33vw" className="object-cover" />\n''', 1)
+          s = s.replace('''                    <Image src={child.image_url || "/images/hero-summer.svg"} alt={childTitle || "Finnexprience"} fill sizes="(max-width: 768px) 100vw, 33vw" className="object-cover transition duration-700 group-hover:scale-105" />''', '''                    <Image src={safeImageUrl(child.image_url, "/images/hero-summer.svg")} alt={childTitle || "Finnexprience"} fill sizes="(max-width: 768px) 100vw, 33vw" className="object-cover transition duration-700 group-hover:scale-105" />''', 1)
+          p.write_text(s)
+
+          p = Path('components/SaloDirectory.tsx')
+          s = p.read_text()
+          old = '  const publishedDestinations = cmsDestinations ?? [];\n'
+          new = '''  const publishedDestinations = (cmsDestinations ?? []).filter((destination) => {\n    const region = String(destination.region || "").toLowerCase();\n    return region.includes("salo") || region.includes("varsinais-suomi");\n  });\n'''
+          if old not in s: raise SystemExit('Salo destination marker not found')
+          s = s.replace(old, new, 1)
+          p.write_text(s)
+
+          p = Path('README.md')
+          s = p.read_text()
+          s = s.replace('- [ ] Add page-specific localized metadata to all destination, experience and CMS routes.\n', '- [x] Add page-specific localized metadata to destination and CMS routes; experience metadata remains on the shared static routes.\n')
+          s = s.replace('- [ ] Ensure the rendered document language is correct for each locale route (the root layout currently defaults to Spanish).\n', '- [ ] Verify the rendered document language on each locale route against the final production layout.\n')
+          s = s.replace('- [ ] Add secure image upload and image rights/credit fields.\n- [ ] Add multilingual hero-slide editing, reordering, active/inactive controls and image alt text.\n- [ ] Add multilingual editing, draft preview, publish state and SEO fields.\n', '- [x] Add secure image upload and image rights/credit fields.\n- [x] Add multilingual hero-slide editing, reordering, active/inactive controls and image alt text.\n- [x] Add multilingual editing, draft preview, publish state and SEO fields.\n')
+          p.write_text(s)
+
+          schema = Path('supabase/schema.sql')
+          s = schema.read_text()
+          marker = 'alter table admin_users enable row level security;\n'
+          policy = '''alter table admin_users enable row level security;\n\n-- Allow an authenticated user to verify only their own admin membership.\ndrop policy if exists "admins can read own admin record" on public.admin_users;\ncreate policy "admins can read own admin record"\n  on public.admin_users for select to authenticated\n  using (user_id = auth.uid());\n'''
+          if 'admins can read own admin record' not in s:
+              s = s.replace(marker, policy, 1)
+          schema.write_text(s)
+
+          migration = Path('supabase/migrations/0008_admin_users_self_read.sql')
+          migration.write_text('''-- Allow a signed-in owner to read only their own admin_users row.\nalter table public.admin_users enable row level security;\n\ndrop policy if exists "admins can read own admin record" on public.admin_users;\ncreate policy "admins can read own admin record"\n  on public.admin_users\n  for select\n  to authenticated\n  using (user_id = auth.uid());\n''')
+          PY
+      - name: Verify
+        run: |
+          npm install
+          npx tsc --noEmit
+          npm run build
+      - name: Commit and push fixes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/admin/page.tsx app/destinos/page.tsx app/salo/page.tsx app/page.tsx components/CmsDestinationPage.tsx components/SaloDirectory.tsx README.md supabase/schema.sql supabase/migrations/0008_admin_users_self_read.sql
+          git commit -m "fix: resolve CMS and destination review findings" || true
+          git push origin feature/finnexprience-professional-cms
+          rm -f .github/workflows/one-time-review-fixes.yml
+          git add .github/workflows/one-time-review-fixes.yml
+          git commit -m "chore: remove one-time review fixer" || true
+          git push origin feature/finnexprience-professional-cms
